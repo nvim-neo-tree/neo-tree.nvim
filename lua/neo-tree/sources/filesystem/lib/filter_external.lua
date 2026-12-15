@@ -74,6 +74,42 @@ end
 ---@field block boolean? Only for `find`
 ---@field character boolean? Only for `find`
 
+---@class neotree.SearchIgnore
+---@field dotfiles? boolean
+---@field gitignore? boolean
+---@field keep_dotfile? fun(path: string, name: string): boolean
+
+local function get_search_ignore(filters, directory_only)
+  ---@type neotree.SearchIgnore
+  local ignore = {
+    dotfiles = not filters.visible and filters.hide_dotfiles,
+    gitignore = not filters.visible and filters.hide_gitignored,
+  }
+  if not ignore.dotfiles or directory_only then
+    return ignore
+  end
+
+  local always = filters.always_show or {}
+  local patterns = filters.always_show_by_pattern or {}
+  local has_exceptions = next(patterns) ~= nil
+  for name, enabled in pairs(always) do
+    if enabled and type(name) == "string" and name:sub(1, 1) == "." then
+      has_exceptions = true
+      break
+    end
+  end
+  if has_exceptions then
+    local never = filters.never_show or {}
+    ignore.keep_dotfile = function(path, name)
+      if never[name] or utils.is_filtered_by_pattern(filters.never_show_by_pattern, path, name) then
+        return false
+      end
+      return always[name] or utils.is_filtered_by_pattern(patterns, path, name)
+    end
+  end
+  return ignore
+end
+
 ---filter_files_external
 -- Spawns a filter command based on `cmd`
 ---@param cmd string Command to execute. Use `get_find_command` most times.
@@ -82,7 +118,7 @@ end
 ---@param regex string | nil If not nil, do regex search if command supports. if glob ~= nil, ignored
 ---@param full_path boolean If true, search agaist the absolute path
 ---@param kind neotree.FileKind | nil Return only true filetypes. If nil, all are returned.
----@param ignore { dotfiles: boolean?, gitignore: boolean? } If true, ignored from result. Default: false
+---@param ignore neotree.SearchIgnore If true, ignored from result. Default: false
 ---@param limit? integer | nil Maximim number of results. nil will return everything.
 ---@param find_args? string[] | table<string, string[]> Any additional options passed to command if any.
 ---@param on_insert? fun(err: string, line: string): any Executed for each line of stdout and stderr.
@@ -148,15 +184,22 @@ M.filter_files_external = function(
   end
 
   if cmd == "fd" or cmd == "fdfind" then
-    if not ignore.dotfiles then
+    if ignore.keep_dotfile then
+      -- Let individual dotfiles reach the filter without descending into hidden trees.
+      append("--hidden", "--exclude", ".*/")
+    elseif not ignore.dotfiles then
       append("--hidden")
     end
     if not ignore.gitignore then
       append("--no-ignore")
     end
     append("--color", "never")
-    if fd_supports_max_results and 0 < limit and limit < math.huge then
-      append("--max-results", limit)
+    -- Rejected dotfiles must not consume the result limit.
+    if fd_supports_max_results and not ignore.keep_dotfile then
+      if 0 < limit and limit < math.huge then
+        append("--max-results", limit)
+      end
+      limit = math.huge
     end
     for k, v in pairs(kind) do
       if v and file_kind_map[k] ~= nil then
@@ -186,6 +229,9 @@ M.filter_files_external = function(
       end
     end
     if ignore.dotfiles then
+      if ignore.keep_dotfile then
+        append("-type", "d")
+      end
       append("-name", ".*", "-prune", "-o")
     end
     if #file_kinds > 0 then
@@ -220,9 +266,6 @@ M.filter_files_external = function(
     return { "No search command found!" }
   end
 
-  if fd_supports_max_results then
-    limit = math.huge -- `fd` manages limit on its own
-  end
   local item_count = 0
   ---@diagnostic disable-next-line: missing-fields
   local job = Job:new({
@@ -230,10 +273,21 @@ M.filter_files_external = function(
     cwd = path,
     args = args,
     enable_recording = false,
-    on_stdout = function(err, line)
+    on_stdout = function(err, line, search)
       if item_count < limit and on_insert then
+        if not err and ignore.keep_dotfile then
+          local _, name = utils.split_path(line)
+          if name and name:sub(1, 1) == "." and not ignore.keep_dotfile(line, name) then
+            return
+          end
+        end
         on_insert(err, line)
         item_count = item_count + 1
+        if item_count == limit and ignore.keep_dotfile and search then
+          vim.schedule(function()
+            search:shutdown(0)
+          end)
+        end
       end
     end,
     on_stderr = function(err, line)
@@ -350,10 +404,7 @@ M.fzy_sort_files = function(opts, state)
     regex,
     true,
     { directory = fuzzy_finder_mode == "directory", file = fuzzy_finder_mode ~= "directory" },
-    {
-      dotfiles = not filters.visible and filters.hide_dotfiles,
-      gitignore = not filters.visible and filters.hide_gitignored,
-    },
+    get_search_ignore(filters, fuzzy_finder_mode == "directory"),
     nil,
     opts.find_args,
     on_insert,
@@ -392,10 +443,7 @@ M.find_files = function(opts)
     regex,
     full_path_words,
     { directory = fuzzy_finder_mode == "directory" },
-    {
-      dotfiles = not filters.visible and filters.hide_dotfiles,
-      gitignore = not filters.visible and filters.hide_gitignored,
-    },
+    get_search_ignore(filters, fuzzy_finder_mode == "directory"),
     opts.limit or 200,
     opts.find_args,
     opts.on_insert,
