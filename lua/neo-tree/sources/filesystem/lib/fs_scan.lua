@@ -254,7 +254,9 @@ local job_complete = function(context, skip_render_context)
   end
   if not skip_render_context then
     vim.schedule(function()
-      render_context(context)
+      if context.current() then
+        render_context(context)
+      end
     end)
   end
   return context
@@ -555,7 +557,21 @@ end
 local handle_search_pattern = function(context)
   local state = context.state
   local root = context.root
+  local request = filter_external.begin(state)
+  context.current = function()
+    return request.current() and renderer.window_exists(state)
+  end
+  local callback = context.callback
+  if callback then
+    -- The renderer schedules the cursor movement separately from the draw.
+    context.callback = function()
+      if context.current() and state.tabid == vim.api.nvim_get_current_tabpage() then
+        callback()
+      end
+    end
+  end
   local search_opts = {
+    request = request,
     filtered_items = state.filtered_items,
     find_command = state.find_command,
     limit = state.search_limit or 50,
@@ -571,14 +587,13 @@ local handle_search_pattern = function(context)
         file_items.create_item(context, path)
       end
     end,
-    on_exit = vim.schedule_wrap(function()
+    on_exit = function()
       job_complete(context)
-    end),
+    end,
   }
   if state.use_fzy then
     filter_external.fzy_sort_files(search_opts, state)
   else
-    -- Use the external command because the plenary search is slow
     filter_external.find_files(search_opts)
   end
 end
@@ -664,6 +679,7 @@ end
 
 ---@class neotree.sources.filesystem.Context : neotree.FileItemContext
 ---@field state neotree.sources.filesystem.State
+---@field current fun(): boolean
 ---@field recursive boolean?
 ---@field parent_id string?
 ---@field callback function?
@@ -679,6 +695,9 @@ end
 
 ---@class neotree.sources.filesystem.State : neotree.State, neotree.Config.Filesystem
 ---@field path string
+---@field _filter_prompt? table
+---@field _search? neotree.SearchRequest
+---@field _search_buffer? integer
 
 ---@class neotree.sources.filesystem.StateWithTree : neotree.StateWithTree, neotree.sources.filesystem.State
 
@@ -720,6 +739,17 @@ M.get_items = function(state, parent_id, path_to_reveal, callback, async_dir_sca
   if state.search_pattern then
     handle_search_pattern(context)
   else
+    filter_external.cancel(state)
+    -- Clearing the filter starts a normal directory scan. Its queued draw
+    -- must not reopen a closed tree or replace the results of a newer query.
+    local buf, win, path = state.bufnr, state.winid, state.path
+    context.current = function()
+      return not state.search_pattern
+        and state.path == path
+        and state.bufnr == buf
+        and state.winid == win
+        and renderer.window_exists(state)
+    end
     -- In the case of a refresh or navigating up, we need to make sure that all
     -- open folders are loaded.
     handle_refresh_or_up(context, async_dir_scan)

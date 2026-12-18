@@ -440,15 +440,16 @@ option:
 / = fuzzy_finder:           Filter the tree recursively, searching for
                             files and folders that contain the specified term as
                             you type. This will use fd if it is installed, or
-                            find, or which if you are on Windows.
+                            find, or where on Windows.
 
-                            As of v1.28, this acts like a fuzzy finder,
-                            meaning that pressing up/down while the filter
-                            window is open will move the cursor up and down in
-                            the tree, and pressing `<enter>` will open that
-                            item and clear the filter. Any other method of
-                            closing the filter window will also clear the
-                            filter.
+                            Use the arrow keys to select a result. By default,
+                            <Enter> opens it and clears the filter. <Esc> clears
+                            the filter without opening a result. Use <S-CR> to
+                            keep the filter or <C-CR> to clear it.
+
+                            Changing the query cancels the previous search in
+                            this tree. Closing the tree cancels pending results
+                            without interrupting searches in other tabs.
 
 D = fuzzy_finder_directory: Like fuzzy_finder above, but only shows directories.
                             Pressing <enter> on a directory will clear the

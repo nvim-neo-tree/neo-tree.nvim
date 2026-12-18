@@ -1,12 +1,12 @@
 -- This file holds all code for the search function.
 
 local Input = require("nui.input")
+local filter_external = require("neo-tree.sources.filesystem.lib.filter_external")
 local fs = require("neo-tree.sources.filesystem")
 local popups = require("neo-tree.ui.popups")
 local renderer = require("neo-tree.ui.renderer")
 local utils = require("neo-tree.utils")
 local log = require("neo-tree.log")
-local manager = require("neo-tree.sources.manager")
 local compat = require("neo-tree.utils._compat")
 local common_filter = require("neo-tree.sources.common.filters")
 
@@ -26,6 +26,20 @@ M.show_filter = function(
 )
   local popup_options
   local winid = vim.api.nvim_get_current_win()
+  local buf, path = state.bufnr, state.path
+  -- NUI delivers submit and close after unmount. A new prompt can already
+  -- own the same tree, window and search string by then.
+  local prompt = {}
+  state._filter_prompt = prompt
+  local function current()
+    return state._filter_prompt == prompt
+      and state.path == path
+      and state.bufnr == buf
+      and state.winid == winid
+      and not state.disposed
+      and renderer.window_exists(state)
+      and state.tabid == vim.api.nvim_get_current_tabpage()
+  end
   local height = vim.api.nvim_win_get_height(winid)
   local scroll_padding = 3
   local popup_msg = "Search:"
@@ -113,7 +127,16 @@ M.show_filter = function(
   local input = Input(popup_options, {
     prompt = " ",
     default_value = state.search_pattern,
+    -- NUI distinguishes cancellation from submission after unmount.
+    on_close = function()
+      if current() and fuzzy_finder_mode and state.search_pattern and not keep_filter_on_submit then
+        fs.reset_search(state, true)
+      end
+    end,
     on_submit = function(value)
+      if not current() then
+        return
+      end
       if value == "" then
         fs.reset_search(state)
       else
@@ -123,19 +146,17 @@ M.show_filter = function(
         end
         state.search_pattern = value
         if not search_as_you_type then
-          -- if we're doing filter_on_submit, the tree needs to refresh
-          manager.refresh("filesystem")
+          fs._navigate_internal(state)
         end
       end
     end,
-    --this can be bad in a deep folder structure
     on_change = function(value)
-      if not search_as_you_type then
+      if not search_as_you_type or not current() then
         return
       end
       -- apparently when a default value is set, on_change fires for every character
       if waiting_for_default_value then
-        if #value < #state.search_pattern then
+        if state.search_pattern and #value < #state.search_pattern then
           return
         else
           waiting_for_default_value = false
@@ -180,9 +201,13 @@ M.show_filter = function(
           delay = 400
         end
 
-        utils.debounce("filesystem_filter", function()
-          fs._navigate_internal(state, nil, nil, callback)
-        end, delay, utils.debounce_strategy.CALL_LAST_ONLY)
+        -- Retire the previous job now, before waiting for the next query.
+        local request = filter_external.begin(state)
+        request.timer = vim.defer_fn(function()
+          if current() and request.current() then
+            fs._navigate_internal(state, nil, nil, callback)
+          end
+        end, delay)
       end
     end,
   })
@@ -190,7 +215,7 @@ M.show_filter = function(
   input:mount()
 
   local restore_height = vim.schedule_wrap(function()
-    if vim.api.nvim_win_is_valid(winid) then
+    if current() then
       compat.nvim_win_set_height(winid, height)
     end
   end)
@@ -209,16 +234,6 @@ M.show_filter = function(
     close = function(_state, _scroll_padding)
       vim.cmd("stopinsert")
       input:unmount()
-      -- If this was closed due to submit, that function will handle the reset_search
-      vim.defer_fn(function()
-        if
-          fuzzy_finder_mode
-          and utils.truthy(state.search_pattern)
-          and not keep_filter_on_submit
-        then
-          fs.reset_search(state, true)
-        end
-      end, 100)
       restore_height()
     end,
     close_keep_filter = function(_state, _scroll_padding)
