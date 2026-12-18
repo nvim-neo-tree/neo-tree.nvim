@@ -128,17 +128,20 @@ function Preview:new(state)
   return preview
 end
 
----Preview a buffer in the preview window and optionally reveal and highlight the previewed text.
+---Preview a buffer or file path in the preview window and optionally reveal and highlight the previewed text.
 ---@param bufnr integer? The number of the buffer to be previewed.
 ---@param start_pos integer[]? The (0-indexed) starting position of the previewed text. May be absent.
 ---@param end_pos integer[]? The (0-indexed) ending position of the previewed text. May be absent
-function Preview:preview(bufnr, start_pos, end_pos)
+---@param path string? File path to preview without creating/loading a buffer when `use_float` is enabled.
+function Preview:preview(bufnr, start_pos, end_pos, path)
   if self.is_neo_tree_window then
     log.warn("Could not find appropriate window for preview")
     return
   end
 
-  bufnr = bufnr or self.bufnr
+  if not path then
+    bufnr = bufnr or self.bufnr
+  end
   if not self.active then
     self:activate()
   end
@@ -147,7 +150,7 @@ function Preview:preview(bufnr, start_pos, end_pos)
     return
   end
 
-  self:setBuffer(bufnr)
+  self:setBuffer(bufnr, path)
 
   self.start_pos = start_pos
   self.end_pos = end_pos
@@ -347,11 +350,16 @@ events.subscribe({
       )
       return
     end
-    local bufname = vim.api.nvim_buf_get_name(bufnr)
+    local bufname = args.path or (bufnr and vim.api.nvim_buf_get_name(bufnr))
+    if not bufname or bufname == "" then
+      return
+    end
     -- try attaching it
     if image.supports(bufname) then
+      pcall(vim.treesitter.stop, preview.bufnr)
       image.placement.new(preview.bufnr, bufname)
       vim.bo[preview.bufnr].modifiable = true
+      vim.api.nvim_win_set_buf(preview.winid, preview.bufnr)
       return { handled = true } -- let snacks.image handle the rest
     end
   end,
@@ -363,7 +371,16 @@ events.subscribe({
     local preview = args.preview
     local bufnr = args.bufnr
 
-    if preview.config.use_image_nvim and try_load_image_nvim_buf(preview.winid, bufnr) then
+    if not preview.config.use_image_nvim then
+      return
+    end
+    if not bufnr and args.path and vim.fn.isdirectory(args.path) == 0 then
+      if not package.loaded["image"] and not pcall(require, "image") then
+        return
+      end
+      bufnr = vim.fn.bufadd(args.path)
+    end
+    if bufnr and try_load_image_nvim_buf(preview.winid, bufnr) then
       -- calling the try method twice should be okay here, image.nvim should cache the image and displaying the image takes
       -- really long anyways
       vim.api.nvim_win_set_buf(preview.winid, bufnr)
@@ -372,11 +389,46 @@ events.subscribe({
   end,
 })
 
+local MAX_FLOAT_PREVIEW_BYTES = 1024 * 1024
+local LARGE_FILE_PREVIEW_LINES = 200
+
+---@param preview neotree.Preview
+---@param lines string[]
+---@param ft string
+---@param bufsize number
+local function render_float_lines(preview, lines, ft, bufsize)
+  pcall(vim.treesitter.stop, preview.bufnr)
+  vim.bo[preview.bufnr].modifiable = true
+  vim.api.nvim_buf_set_lines(preview.bufnr, 0, -1, false, lines)
+  vim.api.nvim_win_set_buf(preview.winid, preview.bufnr)
+  -- I'm not sure why float windows won't show numbers without this
+  vim.wo[preview.winid].number = true
+
+  -- code below is from mini.pick
+  -- only starts treesitter parser if the filetype is matching
+  if ft == "" or bufsize > MAX_FLOAT_PREVIEW_BYTES or bufsize > 1000 * math.max(#lines, 1) then
+    vim.bo[preview.bufnr].syntax = ""
+    return
+  end
+  local has_lang, lang = pcall(vim.treesitter.language.get_lang, ft)
+  lang = has_lang and lang or ft
+  local has_parser, parser =
+    pcall(vim.treesitter.get_parser, preview.bufnr, lang, { error = false })
+  has_parser = has_parser and parser ~= nil
+  if has_parser then
+    has_parser = pcall(vim.treesitter.start, preview.bufnr, lang)
+  end
+  if not has_parser then
+    vim.bo[preview.bufnr].syntax = ft
+  end
+end
+
 ---Set the buffer in the preview window without executing BufEnter or BufWinEnter autocommands.
----@param bufnr number The buffer number of the buffer to set.
-function Preview:setBuffer(bufnr)
+---@param bufnr number? The buffer number of the buffer to set.
+---@param path string? File path when previewing an unloaded file in a float without `bufadd`/`bufload`.
+function Preview:setBuffer(bufnr, path)
   self:clearHighlight()
-  if bufnr == self.bufnr then
+  if bufnr and bufnr == self.bufnr then
     return
   end
   local eventignore = vim.opt.eventignore
@@ -387,37 +439,48 @@ function Preview:setBuffer(bufnr)
     local args = {
       preview = self,
       bufnr = bufnr,
+      path = path,
     }
-    events.fire_event(events.NEO_TREE_PREVIEW_BEFORE_RENDER, args)
+    local before_result = events.fire_event(events.NEO_TREE_PREVIEW_BEFORE_RENDER, args)
+    if type(before_result) == "table" and before_result.handled then
+      break
+    end
 
     if self.config.use_float then
       -- Workaround until https://github.com/neovim/neovim/issues/24973 is resolved or maybe 'previewpopup' comes in?
-      vim.fn.bufload(bufnr)
-      local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
-      vim.api.nvim_buf_set_lines(self.bufnr, 0, -1, false, lines)
-      vim.api.nvim_win_set_buf(self.winid, self.bufnr)
-      -- I'm not sure why float windows won't show numbers without this
-      vim.wo[self.winid].number = true
-
-      -- code below is from mini.pick
-      -- only starts treesitter parser if the filetype is matching
-      local ft = vim.bo[bufnr].filetype
-      local bufsize = get_bufsize(bufnr)
-      if bufsize > 1024 * 1024 or bufsize > 1000 * #lines then
-        break -- goto end
+      if
+        bufnr
+        and bufnr > 0
+        and vim.api.nvim_buf_is_valid(bufnr)
+        and vim.api.nvim_buf_is_loaded(bufnr)
+      then
+        local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
+        render_float_lines(self, lines, vim.bo[bufnr].filetype or "", get_bufsize(bufnr))
+      else
+        local target = path or (bufnr and bufnr > 0 and vim.api.nvim_buf_get_name(bufnr)) or ""
+        if target == "" or vim.fn.isdirectory(target) == 1 then
+          render_float_lines(self, { "" }, "", 0)
+          break
+        end
+        local stat = vim.uv.fs_stat(target)
+        if not stat or stat.type ~= "file" or vim.fn.filereadable(target) ~= 1 then
+          render_float_lines(self, { "" }, "", 0)
+          break
+        end
+        local ok, lines
+        if stat.size > MAX_FLOAT_PREVIEW_BYTES then
+          ok, lines = pcall(vim.fn.readfile, target, "", LARGE_FILE_PREVIEW_LINES)
+        else
+          ok, lines = pcall(vim.fn.readfile, target)
+        end
+        if not ok or type(lines) ~= "table" then
+          render_float_lines(self, { "" }, "", 0)
+          break
+        end
+        local ft = vim.filetype.match({ filename = target, contents = lines }) or ""
+        render_float_lines(self, lines, ft, stat.size)
       end
-      local has_lang, lang = pcall(vim.treesitter.language.get_lang, ft)
-      lang = has_lang and lang or ft
-      local has_parser, parser =
-        pcall(vim.treesitter.get_parser, self.bufnr, lang, { error = false })
-      has_parser = has_parser and parser ~= nil
-      if has_parser then
-        has_parser = pcall(vim.treesitter.start, self.bufnr, lang)
-      end
-      if not has_parser then
-        vim.bo[self.bufnr].syntax = ft
-      end
-    else
+    elseif bufnr and bufnr > 0 then
       vim.api.nvim_win_set_buf(self.winid, bufnr)
       self.bufnr = bufnr
     end
@@ -502,10 +565,24 @@ Preview.show = function(state)
   local position = extra.position
   local end_position = extra.end_position
   local path = node.path or node:get_id()
-  local bufnr = extra.bufnr or vim.fn.bufadd(path)
+  local bufnr = extra.bufnr
 
-  if bufnr and bufnr > 0 and instance then
-    instance:preview(bufnr, position, end_position)
+  if not bufnr then
+    if instance and instance.config and instance.config.use_float then
+      local existing = path and vim.fn.bufnr(path) or -1
+      if existing > 0 and vim.api.nvim_buf_is_loaded(existing) then
+        bufnr = existing
+      end
+    else
+      bufnr = vim.fn.bufadd(path)
+    end
+  end
+
+  if
+    instance
+    and ((bufnr and bufnr > 0) or (instance.config and instance.config.use_float and path))
+  then
+    instance:preview(bufnr, position, end_position, path)
   end
 end
 
