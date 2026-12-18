@@ -208,7 +208,7 @@ end
 M.reset_search = function(state, refresh, open_current_node)
   log.trace("reset_search")
   -- Cancel any pending search
-  require("neo-tree.sources.filesystem.lib.filter_external").cancel()
+  require("neo-tree.sources.filesystem.lib.filter_external").cancel(state)
   -- reset search state
   state.fuzzy_finder_mode = nil
   state.use_fzy = nil
@@ -247,10 +247,9 @@ M.reset_search = function(state, refresh, open_current_node)
         end
       end
     end
-  else
-    if refresh then
-      M.navigate(state)
-    end
+  elseif refresh and renderer.window_exists(state) then
+    -- A deferred navigate could reacquire the tree after it was closed.
+    M._navigate_internal(state)
   end
 end
 
