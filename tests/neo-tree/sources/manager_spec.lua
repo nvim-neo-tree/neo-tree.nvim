@@ -59,6 +59,31 @@ describe("Manager", function()
     u.clear_environment()
   end)
 
+  describe("get_path_to_reveal", function()
+    it("ignores URI buffers even when buftype is empty", function()
+      vim.api.nvim_buf_set_name(0, "diffview:///repo/.git/HEAD/file.lua")
+      u.eq(nil, manager.get_path_to_reveal())
+    end)
+
+    it("ignores named scratch buffers", function()
+      vim.api.nvim_buf_set_name(0, "scratch")
+      vim.bo.buftype = "nofile"
+      u.eq(nil, manager.get_path_to_reveal())
+    end)
+
+    it("includes terminal paths only when requested", function()
+      local name = "term:///tmp//123:sh"
+      vim.api.nvim_buf_set_name(0, name)
+      u.eq(nil, manager.get_path_to_reveal())
+      u.eq(name, manager.get_path_to_reveal(true))
+    end)
+
+    it("keeps paths for files that have not been written yet", function()
+      vim.api.nvim_buf_set_name(0, "new.lua")
+      u.eq(vim.api.nvim_buf_get_name(0), manager.get_path_to_reveal())
+    end)
+  end)
+
   local setup_2_tabs = function()
     -- create 2 tabs
     local tab1 = vim.api.nvim_get_current_tabpage()
