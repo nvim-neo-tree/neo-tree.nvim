@@ -83,6 +83,40 @@ describe("Command", function()
     u.clear_environment()
   end)
 
+  it("fires one pair of close events for each tree position", function()
+    local events = require("neo-tree.events")
+    local seen = {}
+    local handlers = {}
+    for _, event in ipairs({
+      events.NEO_TREE_WINDOW_BEFORE_CLOSE,
+      events.NEO_TREE_WINDOW_AFTER_CLOSE,
+    }) do
+      local handler = {
+        event = event,
+        handler = function(args)
+          table.insert(seen, { event, args.position, args.winid })
+        end,
+      }
+      events.subscribe(handler)
+      table.insert(handlers, handler)
+    end
+
+    local expected = {}
+    for _, position in ipairs({ "left", "current", "float" }) do
+      vim.cmd("Neotree " .. position)
+      u.wait_for_neo_tree()
+      local winid = vim.api.nvim_get_current_win()
+      table.insert(expected, { events.NEO_TREE_WINDOW_BEFORE_CLOSE, position, winid })
+      table.insert(expected, { events.NEO_TREE_WINDOW_AFTER_CLOSE, position, winid })
+      u.feedkeys("q")
+    end
+
+    for _, handler in ipairs(handlers) do
+      events.unsubscribe(handler)
+    end
+    u.eq(expected, seen)
+  end)
+
   describe("with reveal:", function()
     it("`:Neotree float reveal` should reveal the current file in the floating window", function()
       local cmd = "Neotree float reveal"
