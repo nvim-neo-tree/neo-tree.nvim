@@ -281,7 +281,12 @@ M.get_path_to_reveal = function(include_terminals)
     return nil
   end
 
-  if not include_terminals and abspath:match("term://") then
+  if vim.bo.buftype == "terminal" or abspath:match("^term://") then
+    return include_terminals and abspath or nil
+  end
+
+  -- Virtual buffers such as diffview:// can have an empty buftype.
+  if vim.bo.buftype ~= "" or abspath:match("^%a[%w+.-]*://") then
     return nil
   end
 
