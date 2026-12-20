@@ -4,7 +4,7 @@
     "libraryFiles": "Disable"
   },
   "runtime": {
-    "version": "5.1",
+    "version": "Lua 5.1",
     "path": [
       "lua/?.lua",
       "lua/?/init.lua"
