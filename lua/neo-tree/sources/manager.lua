@@ -91,6 +91,7 @@ local function create_state(tabid, sd, winid)
   ---@field orig_tree NuiTree?
   ---@field _ready boolean?
   ---@field _no_focus boolean?
+  ---@field _closing boolean?
   ---@field loading boolean?
   ---window
   ---@field window neotree.State.Window?

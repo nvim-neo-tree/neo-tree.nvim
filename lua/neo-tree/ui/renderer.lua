@@ -105,11 +105,9 @@ local start_resize_monitor = function()
   resize_monitor_timer = vim.defer_fn(check_window_size, interval)
 end
 
----Safely closes the window and deletes the buffer associated with the state
----@param state neotree.State State of the source to close
----@param focus_prior_window boolean | nil if true or nil, focus the window that was previously focused
----@return boolean closed
-M.close = function(state, focus_prior_window)
+---@param state neotree.State
+---@param focus_prior_window boolean?
+local function close(state, focus_prior_window)
   if focus_prior_window == nil then
     focus_prior_window = true
   end
@@ -118,6 +116,14 @@ M.close = function(state, focus_prior_window)
   if window_existed then
     log.debug("Closing window, but saving position first.")
     M.position.save(state, true)
+    local args = {
+      position = state.current_position,
+      source = state.name,
+      winid = state.winid,
+      tabnr = tabid_to_tabnr(state.tabid), -- for compatibility
+      tabid = state.tabid,
+    }
+    events.fire_event(events.NEO_TREE_WINDOW_BEFORE_CLOSE, args)
     if state.current_position == "current" then
       -- we are going to hide the buffer instead of closing the window
       local new_buf = vim.fn.bufnr("#")
@@ -126,14 +132,6 @@ M.close = function(state, focus_prior_window)
       end
       vim.api.nvim_win_set_buf(state.winid, new_buf)
     else
-      local args = {
-        position = state.current_position,
-        source = state.name,
-        winid = state.winid,
-        tabnr = tabid_to_tabnr(state.tabid), -- for compatibility
-        tabid = state.tabid,
-      }
-      events.fire_event(events.NEO_TREE_WINDOW_BEFORE_CLOSE, args)
       local win_list = vim.api.nvim_tabpage_list_wins(0)
       if focus_prior_window and #win_list > 1 then
         -- focus the prior used window if we are closing the currently focused window
@@ -144,10 +142,9 @@ M.close = function(state, focus_prior_window)
           end
         end
       end
-      -- if the window was a float, changing the current win would have closed it already
       pcall(vim.api.nvim_win_close, state.winid, true)
-      events.fire_event(events.NEO_TREE_WINDOW_AFTER_CLOSE, args)
     end
+    events.fire_event(events.NEO_TREE_WINDOW_AFTER_CLOSE, args)
   end
   state.winid = nil
 
@@ -162,6 +159,24 @@ M.close = function(state, focus_prior_window)
     end
   end
   return window_existed
+end
+
+---Safely closes the window and deletes the buffer associated with the state
+---@param state neotree.State State of the source to close
+---@param focus_prior_window boolean | nil if true or nil, focus the window that was previously focused
+---@return boolean closed
+M.close = function(state, focus_prior_window)
+  -- Restoring focus triggers WinEnter, which closes floating trees again.
+  if state._closing then
+    return false
+  end
+  state._closing = true
+  local ok, closed = pcall(close, state, focus_prior_window)
+  state._closing = nil
+  if not ok then
+    error(closed, 0)
+  end
+  return closed
 end
 
 M.close_floating_window = function(source_name)
