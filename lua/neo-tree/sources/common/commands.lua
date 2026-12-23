@@ -208,6 +208,15 @@ M.close_window = function(state)
 end
 
 ---@param state neotree.State
+M.close_preview_or_window = function(state)
+  if Preview.is_active() then
+    Preview.hide()
+  else
+    M.close_window(state)
+  end
+end
+
+---@param state neotree.State
 M.toggle_auto_expand_width = function(state)
   if state.window.position == "float" then
     return

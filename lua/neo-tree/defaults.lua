@@ -488,7 +488,7 @@ local config = {
       ["c"] = "copy", -- takes text input for destination, also accepts the config.show_path and config.insert_as options
       ["m"] = "move", -- takes text input for destination, also accepts the config.show_path and config.insert_as options
       ["e"] = "toggle_auto_expand_width",
-      ["q"] = "close_window",
+      ["q"] = "close_preview_or_window",
       ["?"] = "show_help",
       -- You can sort by command name with:
       -- ["?"] = { "show_help", config = { sorter = function(a, b) return a.mapping.text < b.mapping.text end } },
