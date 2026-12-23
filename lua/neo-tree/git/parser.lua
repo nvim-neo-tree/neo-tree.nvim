@@ -162,7 +162,7 @@ M.parse_status_porcelain = function(
       end
     end
   elseif porcelain_version == 2 then
-    local status_beginning_chars = "12?!"
+    local status_beginning_chars = "12u?!"
     -- Skip lines until we arrive at a status. this should exclude comments, warnings, and fatal messages
     while line do
       local first_char = line:sub(1, 1)
