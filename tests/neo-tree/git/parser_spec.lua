@@ -103,6 +103,24 @@ describe("git parser", function()
     restore()
   end)
 
+  it("parses v2 output when unmerged entries come first", function()
+    local porcelain_v2_status = {
+      "u UU N... 100644 100644 100644 100644 846c1fabd482d05b6e1039e970bcb6b73d640dc2 0058a29e63ae9dbfc1d3c64a20c56282c2219b33 3d86a78393c13896aaa5e167a6175042d9bf4dd2 dir1/unmerged.txt",
+      "? untracked.txt",
+    }
+    local worktree_root = utils.is_windows and "C:\\" or "/asdf"
+    local status = git_parser.parse_status_porcelain(2, worktree_root, function()
+      return table.remove(porcelain_v2_status, 1)
+    end)
+    assert.are.same({
+      [utils.path_join(worktree_root, "dir1/unmerged.txt")] = "UU",
+      [utils.path_join(worktree_root, "untracked.txt")] = "?",
+
+      ---parent bubbling
+      [utils.path_join(worktree_root, "dir1")] = { "U" },
+    }, status)
+  end)
+
   describe("parses v1 output", function()
     local porcelain_v1_status = {
       "warning: could not open directory 'foo/bar/': Permission denied",
