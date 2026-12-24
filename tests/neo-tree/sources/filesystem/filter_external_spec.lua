@@ -24,7 +24,7 @@ describe("Filesystem search", function()
     local results, errors = {}, {}
     local completed, exit_code = false, nil
     local opts = {
-      path = root,
+      path = options.path or root,
       term = term,
       find_command = options.command or fd,
       find_args = options.find_args,
@@ -171,5 +171,23 @@ describe("Filesystem search", function()
   it("honors an explicit case-sensitive option", function()
     local names = { "1_тест.txt", "2_Тест.txt", "3_ТЕСТ.txt" }
     assert.are.same({ names[1] }, search("тест", names, { find_args = { "--case-sensitive" } }))
+  end)
+
+  it("searches with find inside a folder that is itself a dotfile", function()
+    if utils.is_windows or vim.fn.executable("find") == 0 then
+      return
+    end
+    local names = { ".config/init.lua", ".config/.cache/init.lua" }
+    for _, filters in ipairs({ { hide_dotfiles = true }, dotfile_filters() }) do
+      for _, fzy in ipairs({ false, true }) do
+        local options = {
+          command = "find",
+          path = utils.path_join(root, ".config"),
+          filters = filters,
+          fzy = fzy,
+        }
+        assert.are.same({ "init.lua" }, search("init", names, options))
+      end
+    end
   end)
 end)
