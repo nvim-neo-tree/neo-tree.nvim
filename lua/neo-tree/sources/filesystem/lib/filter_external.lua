@@ -221,7 +221,8 @@ M.filter_files_external = function(
     append("--", glob or regex or "")
     append(path)
   elseif cmd == "find" then
-    append(path)
+    -- The dotfile filter must not prune the search root itself.
+    append(path, "-mindepth", "1")
     local file_kinds = {}
     for k, v in pairs(kind) do
       if v and file_kind_map[k] ~= nil then
