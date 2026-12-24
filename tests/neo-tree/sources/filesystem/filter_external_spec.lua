@@ -97,6 +97,24 @@ describe("Filesystem search", function()
     )
   end)
 
+  it("finds non-ASCII and special characters in fuzzy sorting", function()
+    local names = { "größe.txt", "тест.txt", "[slug].tsx", "(auth).tsx", "c++.md", "a" }
+    local commands = { fd }
+    if not utils.is_windows and vim.fn.executable("find") == 1 then
+      commands[#commands + 1] = "find"
+    end
+    for _, command in ipairs(commands) do
+      local options = { command = command, fzy = true }
+      assert.are.same({}, search("+++", names, options))
+      assert.are.same({ "größe.txt" }, search("größe", names, options))
+      assert.are.same({ "тест.txt" }, search("тест", names, options))
+      assert.are.same({ "[slug].tsx" }, search("[slug", names, options))
+      assert.are.same({ "(auth).tsx" }, search("(auth", names, options))
+      assert.are.same({ "c++.md" }, search("c++", names, options))
+      assert.are.same({ "[slug].tsx" }, search("tsx [", names, options))
+    end
+  end)
+
   it("applies pattern exceptions and never_show before the result limit", function()
     local glob = require("neo-tree.sources.filesystem.lib.globtopattern")
     local filters = dotfile_filters()

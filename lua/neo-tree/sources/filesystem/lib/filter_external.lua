@@ -313,6 +313,9 @@ local function fzy_sort_get_total_score(terms, path)
   local fzy = require("neo-tree.sources.common.filters.filter_fzy")
   local total_score = 0
   for _, term in ipairs(terms) do -- spaces in `opts.term` are treated as `and`
+    if not fzy.has_match(term, path) then
+      return 0
+    end
     local score = fzy.score(term, path)
     if score == fzy.get_score_min() then -- if any not found, end searching
       return 0
@@ -355,16 +358,15 @@ M.fzy_sort_files = function(opts, state)
   -- The fzy score is then used to sort the results
   local chars = {}
   local regex = ".*"
-  local chars_to_escape =
-    { "%", "+", "-", "?", "[", "^", "$", "(", ")", "{", "}", "=", "!", "<", ">", "|", ":", "#" }
   for _, term in ipairs(terms) do
-    for c in term:gmatch(".") do
+    -- Do not split UTF-8 characters: fd rejects patterns that are not valid UTF-8.
+    for c in term:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
       if not chars[c] then
         chars[c] = true
-        if chars_to_escape[c] then
-          c = [[\]] .. c
+        -- fd and find escape special characters differently, so leave those to the fzy score.
+        if not c:find("[\\.^$|?*+(){}%[%]]") then
+          regex = regex .. c .. ".*"
         end
-        regex = regex .. c .. ".*"
       end
     end
   end
