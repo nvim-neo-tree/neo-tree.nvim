@@ -1,6 +1,7 @@
 local u = require("tests.utils")
 local utils = require("neo-tree.utils")
 local fs_actions = require("neo-tree.sources.filesystem.lib.fs_actions")
+local inputs = require("neo-tree.ui.inputs")
 local uv = vim.uv or vim.loop
 
 describe("Filesystem deletion", function()
@@ -95,5 +96,103 @@ describe("Filesystem deletion", function()
     assert.is_nil(uv.fs_lstat(directory))
     assert.is_not_nil(uv.fs_stat(marker))
     assert.are.same({ "keep this content" }, vim.fn.readfile(marker))
+  end)
+end)
+
+describe("Filesystem copying", function()
+  local root
+  local original_input = inputs.input
+  local original_cwd = vim.fn.getcwd()
+
+  before_each(function()
+    root = u.fs.create_temp_dir()
+  end)
+
+  after_each(function()
+    inputs.input = original_input
+    vim.api.nvim_set_current_dir(original_cwd)
+    u.fs.remove_dir(root, true)
+  end)
+
+  it("copies a link to the name typed by the user", function()
+    local target = utils.path_join(root, "elsewhere", "target")
+    local link = utils.path_join(root, "link")
+    u.fs.create_dir(target)
+    local ok, err, code = uv.fs_symlink(target, link, { dir = true })
+    if code == "EPERM" then
+      return pending("creating symlinks is not permitted")
+    end
+    assert(ok, err)
+    inputs.input = function(_, _, callback)
+      callback(utils.path_join("..", "new", "copy"))
+    end
+
+    local copied
+    fs_actions.copy_node(link, nil, function(_, destination)
+      copied = destination
+    end, link)
+    u.wait_for(function()
+      return copied ~= nil
+    end)
+
+    assert.are.equal(utils.path_join(root, "new", "copy"), copied)
+    assert.are.equal(uv.fs_readlink(link), uv.fs_readlink(copied))
+    assert.are.equal(1, vim.fn.isdirectory(copied))
+  end)
+
+  it("checks if a name is taken next to a directory link, not next to its target", function()
+    local target = utils.path_join(root, "elsewhere", "target")
+    local link = utils.path_join(root, "link")
+    local taken = utils.path_join(root, "taken")
+    u.fs.create_dir(target)
+    u.fs.write_file(utils.path_join(root, "elsewhere", "free"), { "other" })
+    u.fs.write_file(taken, { "keep this content" })
+    local ok, err, code = uv.fs_symlink(target, link, { dir = true })
+    if code == "EPERM" then
+      return pending("creating symlinks is not permitted")
+    end
+    assert(ok, err)
+    local names = { "taken", "free" }
+    inputs.input = function(_, _, callback)
+      callback(utils.path_join("..", table.remove(names, 1)))
+    end
+
+    local copied
+    fs_actions.copy_node(link, nil, function(_, destination)
+      copied = destination
+    end, link)
+    u.wait_for(function()
+      return copied ~= nil
+    end)
+
+    assert.are.equal(utils.path_join(root, "free"), copied)
+    assert.are.equal(target, uv.fs_readlink(copied))
+    assert.are.same({ "keep this content" }, vim.fn.readfile(taken))
+  end)
+
+  it("copies a broken link and does not write through one", function()
+    if utils.is_windows then
+      return pending("the target type of a broken link is unknown on Windows")
+    end
+    local link = utils.path_join(root, "link")
+    local taken = utils.path_join(root, "taken")
+    assert(uv.fs_symlink("missing", link))
+    assert(uv.fs_symlink("other", taken))
+    local names = { "taken", "copy" }
+    inputs.input = function(_, _, callback)
+      callback(table.remove(names, 1))
+    end
+
+    local copied
+    fs_actions.copy_node(link, nil, function(_, destination)
+      copied = destination
+    end, root)
+    u.wait_for(function()
+      return copied ~= nil
+    end)
+
+    assert.are.equal(utils.path_join(root, "copy"), copied)
+    assert.are.equal("missing", uv.fs_readlink(copied))
+    assert.are.equal("other", uv.fs_readlink(taken))
   end)
 end)

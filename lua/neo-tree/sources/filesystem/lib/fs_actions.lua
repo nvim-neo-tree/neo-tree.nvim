@@ -284,8 +284,28 @@ end
 ---@param input_root string
 ---@param on_new_filename fun(string)
 ---@param first_message string?
-local function get_unused_name(source, destination, input_root, on_new_filename, first_message)
-  if rename_is_safe(source, destination) then
+---@param copies_link boolean?
+local function get_unused_name(
+  source,
+  destination,
+  input_root,
+  on_new_filename,
+  first_message,
+  copies_link
+)
+  if copies_link then
+    local path = destination
+    if not utils.abspath_prefix(path) then
+      path = utils.path_join(vim.fn.getcwd(), path)
+    end
+    -- Resolve ".." here, or it would start from a directory link's target
+    path = utils.normalize_path(path)
+    -- A broken link takes the name too
+    if not uv.fs_lstat(path) then
+      on_new_filename(path)
+      return
+    end
+  elseif rename_is_safe(source, destination) then
     on_new_filename(destination)
     return
   end
@@ -306,7 +326,7 @@ local function get_unused_name(source, destination, input_root, on_new_filename,
     end
     new_name = unescape_filename(new_name)
     local new_path = parent_path and parent_path .. utils.path_separator .. new_name or new_name
-    get_unused_name(source, new_path, input_root, on_new_filename)
+    get_unused_name(source, new_path, input_root, on_new_filename, nil, copies_link)
   end, {}, setup_file_completion(input_root))
 end
 
@@ -407,6 +427,8 @@ end
 ---@param input_root string
 M.copy_node = function(source, destination, callback, input_root)
   local _, name = utils.split_path(source)
+  local lstat = uv.fs_lstat(source)
+  local is_link = lstat ~= nil and lstat.type == "link"
   get_unused_name(source, destination or source, input_root, function(dest)
     local parent_of_dest, _ = utils.split_path(dest)
     if source == parent_of_dest then
@@ -414,7 +436,7 @@ M.copy_node = function(source, destination, callback, input_root)
       return
     end
 
-    if uv.fs_stat(source).type == "directory" and utils.is_descendant(source, destination) then
+    if uv.fs_lstat(source).type == "directory" and utils.is_descendant(source, destination) then
       log.warn("Cannot copy " .. source .. " to its own descendant " .. parent_of_dest)
       return
     end
@@ -427,8 +449,13 @@ M.copy_node = function(source, destination, callback, input_root)
     local source_stat = log.assert(uv.fs_lstat(source))
     if source_stat.type == "link" then
       local target = log.assert(uv.fs_readlink(source))
-      local symlink_ok, err = uv.fs_symlink(target, destination)
-      log.assert(symlink_ok, "Could not copy symlink ", source, "to", destination, ":", err)
+      local target_stat = uv.fs_stat(source)
+      -- Windows needs to know if the link points to a directory
+      log.assert(target_stat or not utils.is_windows, "Cannot copy broken symlink %s", source)
+      local flags = { dir = target_stat and target_stat.type == "directory" }
+      create_all_parents(dest)
+      local symlink_ok, err = uv.fs_symlink(target, dest, flags)
+      log.assert(symlink_ok, "Could not copy symlink %s to %s: %s", source, dest, err)
     else
       local source_path = Path:new(source)
       if source_path:is_file() then
@@ -464,7 +491,7 @@ M.copy_node = function(source, destination, callback, input_root)
         callback(source, dest)
       end
     end)
-  end, 'Copy "' .. name .. '" to:')
+  end, 'Copy "' .. name .. '" to:', is_link)
 end
 
 --- Create a new directory
