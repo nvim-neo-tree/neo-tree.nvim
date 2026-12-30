@@ -131,7 +131,7 @@ local truncate_layer_keep_left = function(layer, skip_count, max_width)
       taken = taken + text_width
     end
   end
-  return result
+  return result, taken
 end
 
 ---Takes a list of rendered components and truncates them to fit the container width
@@ -167,7 +167,7 @@ local truncate_layer_keep_right = function(layer, skip_count, max_width)
       taken = taken + text_width
     end
   end
-  return result
+  return result, taken
 end
 
 local fade_content = function(layer, fade_char_count)
@@ -182,16 +182,19 @@ local fade_content = function(layer, fade_char_count)
     highlights.get_faded_highlight_group(hl, 0.35),
   }
 
-  for i = 3, 1, -1 do
-    if #text >= i and fade_char_count >= i then
-      layer[#layer].text = text:sub(1, -i - 1)
-      for j = i, 1, -1 do
-        -- force no padding for each faded character
-        local entry = { text = text:sub(-j, -j), highlight = fade[i - j + 1], no_padding = true }
-        table.insert(layer, entry)
-      end
-      break
-    end
+  -- Keep each character and its combining marks in the same highlight span.
+  local length = vim.fn.strchars(text, true)
+  local count = math.min(length, fade_char_count, #fade)
+  local offset = vim.fn.byteidx(text, length - count)
+  layer[#layer].text = text:sub(1, offset)
+  for i = 1, count do
+    local next_offset = vim.fn.byteidx(text, length - count + i)
+    table.insert(layer, {
+      text = text:sub(offset + 1, next_offset),
+      highlight = fade[i],
+      no_padding = true,
+    })
+    offset = next_offset
   end
 end
 
@@ -216,6 +219,8 @@ local merge_content = function(context)
   -- * Join the left and right tables together and return.
   --
   local remaining_width = context.container_width
+  -- Clipping a wide character can leave a cell between the two sides.
+  local clip_gap = 0
   local left, right = {}, {}
   local left_width, right_width = 0, 0
   local wanted_width = 0
@@ -248,7 +253,9 @@ local merge_content = function(context)
       if remaining_width > 0 then
         context.has_right_content = true
         if width > remaining_width then
-          local truncated = truncate_layer_keep_right(layer.right, right_width, remaining_width)
+          local truncated, taken =
+            truncate_layer_keep_right(layer.right, right_width, remaining_width)
+          clip_gap = remaining_width - taken
           vim.list_extend(right, truncated)
           remaining_width = 0
         else
@@ -264,7 +271,8 @@ local merge_content = function(context)
       wanted_width = wanted_width + width
       if remaining_width > 0 then
         if width > remaining_width then
-          local truncated = truncate_layer_keep_left(layer.left, left_width, remaining_width)
+          local truncated, taken = truncate_layer_keep_left(layer.left, left_width, remaining_width)
+          clip_gap = remaining_width - taken
           if context.enable_character_fade then
             try_fade_content(truncated, 3)
           end
@@ -290,8 +298,9 @@ local merge_content = function(context)
     end
   end
 
-  if remaining_width > 0 and #right > 0 then
-    table.insert(left, { text = string.rep(" ", remaining_width) })
+  local padding = remaining_width + clip_gap
+  if padding > 0 and #right > 0 then
+    table.insert(left, { text = string.rep(" ", padding) })
   end
 
   local result = {}

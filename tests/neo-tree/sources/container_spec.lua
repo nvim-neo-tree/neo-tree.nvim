@@ -144,3 +144,49 @@ describe("sources/components/container", function()
 
   test.teardown()
 end)
+
+describe("container display cells", function()
+  local function render(name, status, width, fade)
+    local components = {
+      name = function()
+        return { text = name }
+      end,
+      status = function()
+        return { text = status }
+      end,
+    }
+    local state = { winid = 0, window = {}, components = components }
+    local items = require("neo-tree.sources.common.container").render({
+      width = width,
+      enable_character_fade = fade,
+      content = {
+        { "name", zindex = 10 },
+        { "status", zindex = 10, align = "right" },
+      },
+    }, {}, state, width)
+    return vim.tbl_map(function(item)
+      return item.text
+    end, items)
+  end
+
+  it("keeps the right edge fixed when the next character needs two cells", function()
+    assert.equals("文件 !", table.concat(render("文件名", "!", 6, false)))
+    assert.equals(" 件名", table.concat(render("", "文件名", 5, false)))
+    assert.equals("文件名!", table.concat(render("文件名", "!", 7, false)))
+  end)
+
+  it("fades whole characters without changing the displayed width", function()
+    local parts = render("文件名", "!", 7, true)
+    local cells = 0
+    for _, text in ipairs(parts) do
+      cells = cells + vim.api.nvim_strwidth(text)
+    end
+    assert.equals("文件名!", table.concat(parts))
+    assert.equals(7, cells)
+  end)
+
+  it("keeps a combining mark with its base character when fading", function()
+    local accented = "e" .. vim.fn.nr2char(0x301)
+    assert.same({ "a", "b", "c", accented, "!" }, render("abc" .. accented, "!", 5, true))
+  end)
+end)
