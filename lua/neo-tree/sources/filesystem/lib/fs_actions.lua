@@ -262,7 +262,9 @@ local function rename_buffer(old_path, new_path)
   end
 end
 
-local folder_perm = tonumber("755", 8)
+-- Let the OS apply the umask or the parent's default ACL, like `touch` and `mkdir` do.
+local folder_perm = tonumber("777", 8)
+local file_perm = tonumber("666", 8)
 local function create_parent_folders(in_path)
   if not uv.fs_stat(in_path) then
     local parent, _ = utils.split_path(in_path)
@@ -587,10 +589,10 @@ M.create_node = function(in_directory, callback, input_root)
 
       create_all_parents(destination)
       if is_dir then
-        uv.fs_mkdir(destination, 493)
+        uv.fs_mkdir(destination, folder_perm)
       else
         local open_mode = uv.constants.O_CREAT + uv.constants.O_WRONLY + uv.constants.O_TRUNC
-        local fd = uv.fs_open(destination, open_mode, 420)
+        local fd = uv.fs_open(destination, open_mode, file_perm)
         if not fd then
           if not uv.fs_stat(destination) then
             log.error("Could not create file " .. destination)
