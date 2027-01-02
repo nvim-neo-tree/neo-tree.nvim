@@ -97,3 +97,49 @@ describe("Filesystem deletion", function()
     assert.are.same({ "keep this content" }, vim.fn.readfile(marker))
   end)
 end)
+
+describe("Filesystem creation", function()
+  local root
+
+  before_each(function()
+    require("neo-tree").setup({})
+    require("neo-tree").ensure_config()
+    root = u.fs.create_temp_dir()
+  end)
+
+  after_each(function()
+    u.clear_environment()
+    u.fs.remove_dir(root, true)
+  end)
+
+  it("respects the parent directory's default ACL", function()
+    if vim.fn.executable("setfacl") == 0 then
+      return
+    end
+    vim.fn.system({ "setfacl", "-d", "-m", "g::rwx", root })
+    if vim.v.shell_error ~= 0 then
+      return
+    end
+
+    local inputs = require("neo-tree.ui.inputs")
+    local original_input = inputs.input
+    local name
+    inputs.input = function(_, _, callback)
+      callback(name)
+    end
+
+    name = "nested/file.txt"
+    fs_actions.create_node(root, nil, root)
+    name = "dir"
+    fs_actions.create_directory(root, nil, root)
+    inputs.input = original_input
+
+    local function group_writable(path)
+      local stat = assert(uv.fs_stat(utils.path_join(root, path)))
+      return math.floor(stat.mode / tonumber("20", 8)) % 2 == 1
+    end
+    assert.is_true(group_writable("nested"))
+    assert.is_true(group_writable("nested/file.txt"))
+    assert.is_true(group_writable("dir"))
+  end)
+end)
